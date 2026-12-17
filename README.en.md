@@ -69,7 +69,7 @@ In a blank test form with a time picker, try asking “Set the time in this form
 
 ## Task memory and saved preferences
 
-**Task memory** keeps recent tool results in memory. Consecutive identical observations keep only the newest IDs so they do not crowd out earlier actions. Each model request still counts toward usage. After 14 entries, the model may also receive a short summary distinguishing attempted actions from changes it has read back. Window switches, amendments, and user takeovers require a fresh observation. The summary expires when the task ends or is cancelled.
+**Task memory** keeps recent tool results in memory. When the model alternates between the window list and the current view, SeekDive combines duplicate results from each tool and flags expired IDs. The model decides whether to switch windows. This reduces duplicate context. Each model request still counts toward usage. After 14 entries, the model may also receive a short summary distinguishing attempted actions from changes it has read back. Window switches, amendments, and user takeovers require a fresh observation. The summary expires when the task ends or is cancelled.
 
 **Long-term memory** contains only preferences you add manually. Open **设置** (Settings) and choose **长期记忆** in the lower left. Try adding “Give the conclusion first, then list what needs verification.” You can edit, delete, or clear up to 20 notes of 240 characters each. SeekDive never turns conversations into saved notes automatically.
 

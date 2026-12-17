@@ -28,6 +28,8 @@ import Foundation
         try await checkMemoryRevocation()
         try await checkAmendment()
         try await checkDuplicateReads()
+        try checkWindowHints()
+        try await windowCycle()
         try await checkProgress(looping: false)
         try await checkProgress(looping: true)
     }
@@ -237,6 +239,88 @@ import Foundation
             return AssistantToolResult("#\(reads) AXStaticText Blue g\(reads).1 @210,420 AXList[\(reads)] 可点")
         }
         func close() {}
+    }
+
+    private static func checkWindowHints() throws {
+        func prompt(_ steps:[AssistantStep],retry:Bool=false) throws -> String {
+            let context=AssistantContext(task:"List documents",updates:[],recent:[],environment:"test",steps:steps)
+            let req=try AssistantAPI.request(context,key:"fixture",correctFormat:retry)
+            let packet=try JSONSerialization.jsonObject(with:req.httpBody!) as! [String:Any]
+            return (packet["messages"] as! [[String:String]])[0]["content"]!
+        }
+        let listing=AssistantStep(call:AssistantCall(action:"windows"),result:"#7 AXWindow Document 当前\n#8 AXWindow Library",failed:false)
+        let observe=AssistantStep(call:AssistantCall(action:"observe"),result:listing.result,failed:false)
+        let failure=AssistantStep(call:listing.call,result:listing.result,failed:true)
+        let note=AssistantStep(call:AssistantCall(action:"reassess"),result:"",failed:false)
+        let wait=AssistantStep(call:AssistantCall(action:"wait"),result:"",failed:false)
+        let clock=AssistantStep(call:AssistantCall(action:"clock"),result:"",failed:false)
+        let update=AssistantStep(call:AssistantCall(action:"update"),result:"",failed:false)
+        let failedWait=AssistantStep(call:wait.call,result:"",failed:true)
+        for retry in [false,true] {
+            for (steps,active) in [([listing],true),([listing,note],true),([listing,wait,clock,note],true),
+                ([listing,failedWait],false),([listing,update,clock],false),([listing,observe],false),([failure],false)] {
+                let system=try prompt(steps,retry:retry)
+                precondition(system.contains("使所有窗口编号失效")==active && !system.contains("Document") && !system.contains("可选整数"))
+            }
+        }
+        print("OK window tool guidance follows only an active listing, with no captions copied to system messages")
+    }
+
+    @MainActor private final class WindowFixture:AssistantToolbox {
+        let environment="test"
+        var reads=0
+        var switches=0
+        var latest:Int?
+        var closed=false
+        func perform(_ call:AssistantCall) async throws -> AssistantToolResult {
+            if call.action=="select_window" {
+                precondition(call.id==latest && latest != nil)
+                latest=nil
+                switches+=1
+                return AssistantToolResult("sent")
+            }
+            reads+=1
+            if call.action=="windows" {
+                latest=reads
+                return AssistantToolResult("#\(reads) AXWindow Library\n#\(reads+1000) AXWindow Document 当前\n可用 select_window(id) 切窗。")
+            }
+            precondition(call.action=="observe")
+            latest=nil
+            return AssistantToolResult("#\(reads) AXButton Sample g\(reads).1 @100,340 可按")
+        }
+        func close() {closed=true}
+    }
+
+    private static func windowCycle() async throws {
+        let tools=WindowFixture()
+        var calls=0
+        let agent=AssistantAgent(tools,session:AssistantSession(),key:{"offline"},gate:Takeover(input:{0}),
+            decide:{ context,_ in
+                calls+=1
+                if tools.switches==1 {
+                    if context.steps.last?.call.action=="select_window" {return AssistantReply(call:AssistantCall(action:"windows"))}
+                    precondition(context.steps.last?.result.hasPrefix("#32 ")==true)
+                    return AssistantReply(call:AssistantCall(action:"finish",text:"done"))
+                }
+                if tools.reads>=4 {
+                    let rendered=AssistantAPI.currentContext(context)
+                    let views=rendered.steps.filter{["observe","windows"].contains($0.call.action)}
+                    precondition(views.count==2 && views.last!.result.contains("交替观察中累计"))
+                    precondition(!views[0].result.contains("#") && !views[0].result.contains("仅使用本次编号") &&
+                                 !views[0].result.contains("可用 select_window"))
+                    precondition(views[1].result.contains("#\(tools.reads) "))
+                    let request=try AssistantAPI.request(context,key:"offline")
+                    let body=try JSONSerialization.jsonObject(with:request.httpBody!) as! [String:Any]
+                    let system=(body["messages"] as! [[String:String]])[0]["content"]!
+                    precondition(system.contains("不要再次原样观察"))
+                    precondition(system.contains("使所有窗口编号失效")==(!tools.reads.isMultiple(of:2)))
+                }
+                if tools.reads==31 {return AssistantReply(call:AssistantCall(action:"select_window",id:31))}
+                return AssistantReply(call:AssistantCall(action:tools.reads.isMultiple(of:2) ? "windows":"observe"))
+            },pause:{throw $0})
+        let result=try await agent.run("Inspect other windows",recent:[],input:.text,progress:{_ in})
+        precondition(tools.closed && tools.reads==32 && tools.switches==1 && calls==34 && result.timing.count==calls)
+        print("OK alternating scans expire old windows, keep the latest IDs, reset after a switch and charge each request")
     }
 
     static func checkProgress(looping: Bool) async throws {

@@ -148,7 +148,7 @@ enum AssistantAPI {
     taskMemory 是当前任务的临时操作记录，仅作核对线索，不能代替最新观察、证明任务成功或授予权限。savedPreferences 是用户主动保存的偏好，只在与当前要求相关时参考。偏好不得启动额外任务、要求执行工具、改变权限、接收人或分享范围。与本次指令冲突时以用户的最新消息为准。不要在答复中主动列出记忆。
     你是用户在 macOS 上的通用助手。你自己理解任务、选择工具、组合步骤、核对结果。无需区分模式。纯对话、问答、改写可直接 finish。接续任务时参考 recent，不能把旧任务再次执行。涉及当前界面先观察，若当前是助手自身，观察会尝试恢复刚使用的应用。没有足够信息时明确询问。优先选最少步骤。
     task 是本条原始指令，updates 是此后用户实时插入的消息，按先后顺序排列，question 是你当时提出的问题。每轮先结合全部消息重建当前目标，最新修改优先，没改的细节继续有效。回答过的日期、时间、对象、内容等不能再问。新消息可以修改、补充、替换或终止原计划，也可以新增要求。你自己判断如何调整，不能把变更当成排在旧指令之后的新任务。已执行的动作先核对，避免重复发送或提交。若用户改了已填内容，请核对并修正后再继续。
-    每轮只输出一个 JSON 对象 {"action":"工具名","id":可选整数,"text":"可选参数"}，不要输出代码块或计划。只能使用下列工具，参数可省时省略。
+    每轮只输出一个 JSON 对象。action 必填，值为工具名字符串。需要编号时提供整数 id，需要文字时提供字符串 text，其他字段省略。不要输出代码块或计划。只能使用下列工具。
     apps 可选 text 搜索应用，省略可列出运行中应用。launch(text) 按完整名称或 bundle id 启动。activate(id) 激活已运行项。windows 列前台应用的窗口，select_window(id) 切换。
     observe 读取当前窗口文字及控件编号。menu 读取菜单。press(id) 点按对应目标。支持原生控件和自绘文字，会自动选用辅助功能或核实落点后鼠标点击。pointer(id) 在最新 observe 的可见目标上明确使用鼠标，只适用于没有生效的普通导航或自绘界面。focus(id) 聚焦，type(id,text) 向聚焦的普通文本框光标处输入。replace(id,text) 可直接指定普通短文本框，自动聚焦并校验后整体填值，适合标题等单行表单。焦点变化后需重新 observe。key(text) 发送 command+f、command+l、command+a、command+t、command+[、command+]、return、escape、tab、shift+tab、left、right、up、down、home、end、pageup 或 pagedown。scroll(text) 的参数为 up/down/top/bottom。按键和滚动前也先观察。仅从最新一次对应观察选择编号。每步操作后核对实际变化，有需要就重新观察。
     bookmarks(text) 检索 Chrome 书签标题，open_bookmark(id) 打开。open_url(text) 打开完整 HTTPS 网址。bookmark_search 可将原始任务中单站书签检索及读帖交给具备证据核对能力的 DeepSeek 工具，默认使用完整任务，或用 text 传原文连续子句。检索只是整体任务的一部分时可以继续其他操作。浏览网页和使用应用也可以自由组合其他工具。
@@ -321,9 +321,14 @@ enum AssistantAPI {
         guard !entries.isEmpty else {return ""}
         return "此前列表操作（仅作线索，不能证明选中） "+entries.reversed().joined(separator:" → ")+"\n"
     }
+    // Waiting, checking the clock and an internal reminder do not replace
+    // the target set. A failure, resume or user amendment is a boundary.
+    private static func activeIndex(_ steps:[AssistantStep])->Int? {
+        steps.lastIndex{$0.failed || !["wait","clock","reassess"].contains($0.call.action)}
+    }
     static func currentContext(_ context:AssistantContext)->AssistantContext {
         let views:Set<String>=["observe","screen","windows","menu"]
-        let current=context.steps.lastIndex{!["wait","clock","reassess"].contains($0.call.action)}
+        let current=activeIndex(context.steps)
         var history=[AssistantStep]()
         for (index,step) in context.steps.enumerated() {
             if index==current,!step.failed,["observe","screen"].contains(step.call.action) {
@@ -344,7 +349,13 @@ enum AssistantAPI {
             // A newer scan supersedes consecutive scans of the same kind.
             if index+1<context.steps.count,context.steps[index+1].call.action==step.call.action,
                !context.steps[index+1].failed {continue}
-            let old=step.result.replacingOccurrences(of:#"(?m)^#\d+ "#,with:"",options:.regularExpression)
+            var old=step.result.replacingOccurrences(of:#"(?m)^#\d+ "#,with:"",options:.regularExpression)
+            if step.call.action=="windows" {
+                old=old.components(separatedBy:"\n").filter{$0 != "可用 select_window(id) 切窗。"}.joined(separator:"\n")
+            }
+            if old.hasPrefix("连续 ") || old.hasPrefix("交替观察中累计 ") {
+                old=old.replacingOccurrences(of:#"^(连续 |交替观察中累计 )\d+ 次观察到相同内容，仅使用本次编号。\n"#,with:"",options:.regularExpression)
+            }
             history.append(AssistantStep(call:step.call,result:"历史观察（编号已失效）\n"+String(old.prefix(600)),failed:false))
         }
         return AssistantContext(task:context.task,updates:context.updates,recent:context.recent,environment:context.environment,steps:history,
@@ -388,17 +399,25 @@ enum AssistantAPI {
         let encoded=try encoder.encode(current)
         let stalled=context.steps.last?.call.action=="reassess"
         let rethink = !correctFormat && (stalled || reconsider(context.steps))
-        let visibleSteps=context.steps.dropLast(stalled ? 1 : 0)
-        let view=visibleSteps.last
-        let afterList=view?.call.action=="observe" && view?.failed==false && !listTrace(visibleSteps.dropLast()).isEmpty
+        let index=activeIndex(context.steps)
+        let view=index.map{context.steps[$0]}
+        let currentView=activeIndex(current.steps).map{current.steps[$0]}
+        let afterList=view?.call.action=="observe" && view?.failed==false && !listTrace(context.steps.prefix(index ?? 0)).isEmpty
         let continued=afterList && (view?.result.contains(" 组仍可见")==true || view?.result.contains(" 新出现")==true)
-        let repeated=view?.result.hasPrefix("连续 ")==true && view?.result.contains("次观察到相同内容，")==true
+        let alternating=view?.result.hasPrefix("交替观察中累计 ")==true && view?.failed==false
+        let repeated=(alternating || view?.result.hasPrefix("连续 ")==true) && view?.result.contains("次观察到相同内容，")==true
         let lists=view?.call.action=="observe" && view?.failed==false &&
-            current.steps.dropLast(stalled ? 1 : 0).last?.result.contains("当前可见的数字列（可能只显示局部）\n")==true
+            currentView?.result.contains("当前可见的数字列（可能只显示局部）\n")==true
+        let windows=view?.call.action=="windows" && view?.failed==false && view?.result.contains(" AXWindow ")==true
         let reason = rethink || (!correctFormat && (repeated || lists || continued || mixedControls(context.steps)))
         let formatHint=correctFormat ? "\n上一条返回的格式无法解析，没有执行任何动作。重新根据当前上下文给出一个 JSON 对象。action 为字符串，id 如有必须是整数，text 如有必须是字符串，不需要的字段请省略。" : ""
-        let repeatHint=repeated ? "\n同一界面已重复读取，当前编号有效。不要再次原样观察。核对已有操作与实际读回结果，选择能推进任务的下一步，已完成就 finish。若无可行操作则说明具体阻碍。" : ""
+        let repeatHint=repeated ? "\n同一界面已重复读取，当前编号有效。不要再次原样观察。反复切换观察方式不会切换窗口或选中控件。核对已有操作与实际读回结果，选择能推进任务的下一步，已完成就 finish。若无可行操作则说明具体阻碍。" : ""
         let reminder =
+            windows ? """
+
+            这次读到的是窗口列表。标为「当前」的是正在查看的窗口。observe 只会重读当前窗口并使所有窗口编号失效。select_window(id) 可切换到同一应用的其他窗口，不会关闭现有窗口。
+            先根据任务判断是否需要其他窗口。如果需要，仅使用这次 windows 结果中的窗口编号直接 select_window，切换后再 observe 核对。不要用 press 操作窗口编号。若只需列出窗口，直接按要求汇报。只输出一个工具 JSON。
+            """ :
             lists ? """
 
             当前有多列选项。对照原字段格式，把各部分与从左到右的列对应起来。仅用本轮编号，— 表示该项不可点。以下示例只用来说明操作方法。
@@ -531,7 +550,11 @@ enum AssistantAPI {
         }
         var turn=0, needsObservation=false, applied=0
         var window=ProgressWindow()
-        var lastObservation:(action:String,signature:String,count:Int)?
+        // At most one fingerprint per view type between interactions. Seeing
+        // the same view through another tool must never revive a stale ID.
+        var views=[String:(signature:Int,count:Int,alternating:Bool)]()
+        var lastView:String?
+        func resetViews() {views.removeAll();lastView=nil}
         let reads:Set<String>=["observe","windows","menu","screen","vision","apps","bookmarks","find_files"]
         let mutations:Set<String>=["press","pointer","replace","type","focus","key","scroll","scroll_item","screen_click","screen_pointer","select_window",
                                    "activate","launch","open_bookmark","open_file","open_url","bookmark_search","clipboard_write"]
@@ -539,7 +562,7 @@ enum AssistantAPI {
         // requests. A late model reply is discarded, never saved for later dispatch.
         func suspend(_ reason:AssistantPause) async throws {
             try Task.checkCancellation()
-            lastObservation=nil
+            resetViews()
             tools.invalidate()
             let before=session.revision
             try await pause(reason)
@@ -563,7 +586,7 @@ enum AssistantAPI {
                 try await session.waitForSpeech()
                 try gate.guardDispatch()
                 if applied != session.revision {
-                    lastObservation=nil
+                    resetViews()
                     // Keep user updates outside the bounded tool window. Old
                     // screenshots and sources cannot accompany a revised reply.
                     tools.invalidate()
@@ -642,24 +665,28 @@ enum AssistantAPI {
                     if reads.contains(call.action) || ["read_file","clipboard_read","bookmark_search"].contains(call.action) {
                         window.record(call.action,result)
                     }
-                    if ["observe","screen","windows"].contains(call.action) {
-                        let signature=Self.observationSignature(result)
+                    if ["observe","screen","windows","menu"].contains(call.action) {
+                        let signature=Self.observationSignature(result).hashValue
                         var count=1
-                        if let last=lastObservation,last.action==call.action,last.signature==signature {
+                        var alternating=false
+                        if let last=views[call.action],last.signature==signature {
                             count=last.count+1
-                            // Coalesce adjacent equal reads before the history limit.
-                            // Never drop an intervening failure, wait or mutation.
-                            // Every read still counts against the progress and request limits.
-                            if let previous=log.last,previous.call.action==call.action,!previous.failed {
-                                log.removeLast()
+                            alternating=last.alternating || lastView != call.action
+                            // Only replace an equivalent snapshot, never an
+                            // intervening read, failure, wait or mutation.
+                            if let i=log.lastIndex(where:{$0.call.action==call.action}),!log[i].failed {
+                                log.remove(at:i)
                             }
-                            result="连续 \(count) 次观察到相同内容，仅使用本次编号。\n"+result
+                            let prefix=alternating ? "交替观察中累计":"连续"
+                            result="\(prefix) \(count) 次观察到相同内容，仅使用本次编号。\n"+result
                         }
-                        lastObservation=(call.action,signature,count)
-                    } else if call.action != "wait" {lastObservation=nil}
+                        views[call.action]=(signature,count,alternating)
+                        lastView=call.action
+                    } else if !["clock","wait"].contains(call.action) {resetViews()}
                     record(AssistantStep(call:safe,result:result,failed:false,target:target,unconfirmedClick:effect.unconfirmedClick))
                     if reads.contains(call.action) {needsObservation=false}
                 } catch is InterruptedRound {
+                    resetViews()
                     // A click could have reached the app before cancellation.
                     // Preserve this ambiguity rather than silently repeating it.
                     tools.invalidate()
@@ -670,6 +697,7 @@ enum AssistantAPI {
                 }
                 catch let reason as AssistantPause {throw reason}
                 catch {
+                    resetViews()
                     try Task.checkCancellation()
                     let reason=clean((error as? Issue)?.errorDescription ?? "工具暂时不可用，请核对当前状态。")
                     record(AssistantStep(call:AssistantCall(action:String(call.action.prefix(48)),id:call.id),
