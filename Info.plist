@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>org.seekdive.desktop</string>
+<key>CFBundleName</key><string>SeekDive</string>
+<key>CFBundleExecutable</key><string>SeekDive</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.5.2</string>
+<key>CFBundleVersion</key><string>10</string>
+<key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>NSMicrophoneUsageDescription</key><string>允许后，点麦克风才会开始收音。音频在本机转写，定稿文字会作为任务发给 DeepSeek。随时可关麦。</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>使用本机中文听写，把停顿分隔的语音转为多条任务。</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
