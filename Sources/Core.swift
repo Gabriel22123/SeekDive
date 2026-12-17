@@ -5,6 +5,35 @@ struct Issue: LocalizedError {
     init(_ message: String) { errorDescription = message }
 }
 func now() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
+// One text policy for planner observations, file excerpts and nested model
+// calls. Apply it before truncating or serializing, never to JSON syntax or
+// image bytes. Refuse sensitive subqueries instead of searching a placeholder.
+enum ModelTextPrivacy {
+    static let hidden="[已隐藏]"
+    private static let patterns:[NSRegularExpression] = [
+        #"(?is)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)"#,
+        #"(?i)(?:\bbearer|\bauthorization\s*:\s*basic)\s+[a-z0-9.+/_~=-]{4,}"#,
+        #"(?i)(?<![a-z0-9])(?:sk-[a-z0-9_-]{12,}|gh[opurs]_[a-z0-9_]{15,}|github_pat_[a-z0-9_]{15,}|xox[baprs]-[a-z0-9-]{12,}|AKIA[A-Z0-9]{16}|eyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{6,}\.[a-z0-9_-]{6,})"#,
+        #"(?i)(?:\b(?:password|passwd|passcode|passphrase|(?:access[_ -]?|refresh[_ -]?)?token|api[_ -]?key|(?:client[_ -]?)?secret|authorization|session[_ -]?id|cookie|otp)\b|密[钥码]|私钥|凭据|口令|验证码|令牌)["']?\s*[:=：]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\n\r&,，}]+)"#,
+        #"(?i)(?:验证码|动态码|安全码|一次性密码|verification code|one[ -]time code|\botp\b)\s*(?:为|是|is)?\s*[:：=-]?\s*\d(?:[ -]?\d){3,9}"#,
+        #"(?i)(?:/Users/|/home/)[^/\s"']+(?=/)"#
+    ].map{try! NSRegularExpression(pattern:$0)}
+    static func sanitized(_ text:String,key:String="")->String {
+        guard !text.isEmpty else {return text}
+        var safe=text
+        for pattern in patterns {
+            let range=NSRange(safe.startIndex...,in:safe)
+            if pattern.firstMatch(in:safe,range:range) != nil {
+                safe=pattern.stringByReplacingMatches(in:safe,range:range,withTemplate:hidden)
+            }
+        }
+        if !key.isEmpty {safe=safe.replacingOccurrences(of:key,with:hidden)}
+        return safe
+    }
+    static func validate(_ text:String,key:String) throws {
+        guard sanitized(text,key:key)==text else {throw Issue("指令含有敏感信息，未发起这次请求。请移除后再试。")}
+    }
+}
 enum Route: String, CaseIterable {
     case deep = "DeepSeek", local = "本地 OCR"
 }
@@ -62,6 +91,7 @@ enum DeepSeek {
     static let model = "deepseek-flash"
     static func request(_ frame: Observation, _ command: String, _ key: String, boardMap:Bool=false) throws -> URLRequest {
         guard !key.isEmpty else { throw Issue("请先在连接设置中填写官方 API Key。") }
+        try ModelTextPrivacy.validate(command,key:key)
         let format = frame.demo
         ? #"图片内有六个按钮，读取按钮左上方的数字编号和中文标题。输出 {"action":"click","target":编号}，编号是 1 到 6 的整数。"#
         : #"输出 {"action":"click","x":整数,"y":整数}。定位控件中心，坐标相对整张图片归一化到 0 至 999，原点左上，x 向右、y 向下。"#

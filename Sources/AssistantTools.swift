@@ -305,6 +305,7 @@ import ScreenCaptureKit
 
     private func vision(_ question:String) async throws -> AssistantToolResult {
         try Self.requireVision()
+        try ModelTextPrivacy.validate(question,key:key)
         controls.invalidate();words.removeAll()
         let (window,frame,_)=try await currentFrame()
         _ = try focused(window)
@@ -416,7 +417,7 @@ import ScreenCaptureKit
             if call.action=="read_file" {try Self.requireFiles()}
             if changesFocus,let front {external=front}
             return AssistantToolResult(result)
-        case "observe","windows","menu","select_window","press","pointer","focus","type","replace","key","scroll":
+        case "observe","windows","menu","select_window","press","pointer","focus","type","replace","key","scroll","scroll_item":
             words.removeAll()
             _ = try await focusApp()
             try gate.guardDispatch()
@@ -442,12 +443,14 @@ import ScreenCaptureKit
         case "screen":controls.discardTargets();return AssistantToolResult(try await screen())
         case "vision":return try await vision(text.isEmpty ? task : text)
         case "bookmark_search":
-            close()
             guard text.isEmpty || task.contains(text) else {throw Issue("书签检索需使用原始任务或其中一段。")}
+            let query=text.isEmpty ? task : text
+            try ModelTextPrivacy.validate(query,key:key)
+            close()
             try access()
             try begin()
             try gate.guardDispatch()
-            let report=try await BrowserAgent(key:key,gate:gate).run(text.isEmpty ? task : text,progress:progress)
+            let report=try await BrowserAgent(key:key,gate:gate).run(query,progress:progress)
             try gate.guardDispatch()
             var result=AssistantToolResult(report.summary+"。对应来源由本机直接显示，请勿猜测被隐藏的名字。")
             result.answers=report.answers+report.examined

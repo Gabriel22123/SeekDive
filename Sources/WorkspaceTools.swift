@@ -201,7 +201,8 @@ private struct WorkspaceFile: Equatable {
         let excerpt = String(decoding: bytes, as: UTF8.self)
         guard !excerpt.isEmpty else { throw Issue("没有可读正文。") }
         let secrets = #"(?i)(-----BEGIN [^\n]*PRIVATE KEY|\b(?:password|passwd|token|api[_ -]?key|secret|authorization|密码|密钥|口令|凭据)\s*[:=：]|\bBearer\s+\S+|\bsk-[a-z0-9_-]{12,})"#
-        guard !excerpt.hasPrefix("#!"), excerpt.range(of: secrets, options: .regularExpression) == nil else {
+        guard !excerpt.hasPrefix("#!"), excerpt.range(of: secrets, options: .regularExpression) == nil,
+              ModelTextPrivacy.sanitized(excerpt)==excerpt else {
             throw Issue("内容疑似包含脚本或凭据，未向模型提供正文。")
         }
         return excerpt

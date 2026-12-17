@@ -4,6 +4,9 @@ import ApplicationServices
 // All decisions refer to a fresh local observation. No model-supplied coordinates.
 enum ClickPolicy {
     enum Transport:Equatable {case ax,mouse,blocked}
+    static func wheelDelta(_ text:String?)->Int32? {
+        switch text {case "up":return 3;case "down":return -3;default:return nil}
+    }
     static func transport(hasPress:Bool,pointer:Bool,visible:Bool)->Transport {
         if hasPress && !pointer {return .ax}
         return visible ? .mouse : .blocked
@@ -271,7 +274,29 @@ enum ClickPolicy {
     static func windowPoint(_ point:CGPoint,in bounds:CGRect)->CGPoint {
         CGPoint(x:point.x-bounds.minX,y:point.y-bounds.minY)
     }
-    private func sendMouse(pid:pid_t,window:AXUIElement,expectedID:CGWindowID?,point:CGPoint,hover:Bool) throws -> CGWindowID {
+    // A plain CG scroll event has no AppKit destination window. Seed the
+    // window metadata in memory, then copy one vertical line-wheel impulse.
+    // The carrier is never posted. Verify the converted event before use.
+    static func wheelEvent(delta:Int32,location:NSPoint,windowNumber:Int) throws -> CGEvent {
+        guard delta==3 || delta == -3,windowNumber>0,location.x.isFinite,location.y.isFinite,
+              let wheel=CGEvent(scrollWheelEvent2Source:nil,units:.line,wheelCount:1,wheel1:delta,wheel2:0,wheel3:0),
+              let e=NSEvent.mouseEvent(with:.mouseMoved,location:location,modifierFlags:[],
+                    timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:windowNumber,context:nil,
+                    eventNumber:0,clickCount:0,pressure:0)?.cgEvent else {throw Issue("无法生成定向滚动事件。")}
+        e.type = .scrollWheel
+        let axes:[CGEventField]=[.scrollWheelEventDeltaAxis1,.scrollWheelEventDeltaAxis2,.scrollWheelEventDeltaAxis3,
+            .scrollWheelEventFixedPtDeltaAxis1,.scrollWheelEventFixedPtDeltaAxis2,.scrollWheelEventFixedPtDeltaAxis3,
+            .scrollWheelEventPointDeltaAxis1,.scrollWheelEventPointDeltaAxis2,.scrollWheelEventPointDeltaAxis3]
+        for field in axes {e.setIntegerValueField(field,value:wheel.getIntegerValueField(field))}
+        guard axes.allSatisfy({e.getIntegerValueField($0)==wheel.getIntegerValueField($0)}),
+              let received=NSEvent(cgEvent:e),received.type == .scrollWheel,received.windowNumber==windowNumber,
+              received.scrollingDeltaX==0,received.scrollingDeltaY==CGFloat(delta),
+              !received.hasPreciseScrollingDeltas,received.phase.isEmpty,received.momentumPhase.isEmpty
+        else {throw Issue("无法核实定向滚动事件。")}
+        return e
+    }
+    private enum Delivery {case hover,click,wheel(Int32)}
+    private func sendMouse(pid:pid_t,window:AXUIElement,expectedID:CGWindowID?,point:CGPoint,delivery:Delivery) throws -> CGWindowID {
         let screenPoint=NSPoint(x:point.x,y:CGDisplayBounds(CGMainDisplayID()).height-point.y)
         func topWindow()->Int { NSWindow.windowNumber(at:screenPoint,belowWindowWithWindowNumber:0) }
         let number=topWindow()
@@ -296,33 +321,60 @@ enum ClickPolicy {
         let defaultHandle=UnsafeMutableRawPointer(bitPattern:-2) // Darwin RTLD_DEFAULT
         guard let setter=dlsym(defaultHandle,"CGEventSetWindowLocation"),
               let getter=dlsym(defaultHandle,"CGEventGetWindowLocation") else {
-            throw Issue("本机不能设置定向点击的窗口内坐标，未点击。")
+            throw Issue("本机不能设置定向事件的窗口内坐标，未派发。")
         }
         let setPoint=unsafeBitCast(setter,to:SetPoint.self)
         let getPoint=unsafeBitCast(getter,to:GetPoint.self)
         let offset=Self.windowPoint(point,in:bounds)
+        let location=NSPoint(x:offset.x,y:bounds.height-offset.y)
         func event(_ type:NSEvent.EventType) throws -> CGEvent {
-            guard let e=NSEvent.mouseEvent(with:type,location:NSPoint(x:offset.x,y:bounds.height-offset.y),modifierFlags:[],
+            guard let e=NSEvent.mouseEvent(with:type,location:location,modifierFlags:[],
                      timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:number,context:nil,
                      eventNumber:sequence,clickCount:type == .mouseMoved ? 0:1,pressure:type == .leftMouseDown ? 1:0)?.cgEvent else {
                 throw Issue("无法生成点击事件。")
             }
-            e.location=point
-            setPoint(e,offset)
             e.setIntegerValueField(.mouseEventWindowUnderMousePointer,value:Int64(id))
             e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,value:Int64(id))
-            e.setIntegerValueField(.eventTargetUnixProcessID,value:Int64(pid))
-            guard getPoint(e)==offset,e.location==point,NSEvent(cgEvent:e)?.windowNumber==number else {
-                throw Issue("无法核实定向事件的窗口与坐标，未点击。")
-            }
             return e
         }
-        let events=try (hover ? [NSEvent.EventType.mouseMoved]:[.leftMouseDown,.leftMouseUp]).map(event)
+        let events:[CGEvent]
+        switch delivery {
+        case .hover:events=[try event(.mouseMoved)]
+        case .click:events=[try event(.leftMouseDown),try event(.leftMouseUp)]
+        case .wheel(let delta):events=[try Self.wheelEvent(delta:delta,location:location,windowNumber:number)]
+        }
+        for e in events {
+            e.location=point
+            setPoint(e,offset)
+            e.setIntegerValueField(.eventTargetUnixProcessID,value:Int64(pid))
+            guard getPoint(e)==offset,e.location==point,e.getIntegerValueField(.eventTargetUnixProcessID)==Int64(pid),
+                  let current=NSEvent(cgEvent:e),current.windowNumber==number else {
+                throw Issue("无法核实定向事件的窗口与坐标，未派发。")
+            }
+            if case .wheel(let delta)=delivery {
+                guard current.type == .scrollWheel,current.scrollingDeltaX==0,current.scrollingDeltaY==CGFloat(delta)
+                else {throw Issue("滚动方向或事件类型不符，未派发。")}
+            }
+        }
         guard topWindow()==number,Desktop.rect(window)==ax,NSWorkspace.shared.frontmostApplication?.processIdentifier==pid
-        else {throw Issue("落点窗口已切换或移动，未点击。")}
+        else {throw Issue("落点窗口已切换或移动，未派发。")}
         try gate.guardDispatch()
         for event in events {event.postToPid(pid)}
         return id
+    }
+    func scrollItem(pid:pid_t,window:AXUIElement,target:AXUIElement,point:CGPoint,label:String,
+                    delta:Int32,revalidate:() throws -> Void) throws -> String {
+        try gate.guardDispatch()
+        guard !label.isEmpty,!MacControls.sensitive(label),!MacControls.consequential(label),
+              let first=try hit(point,pid:pid,window:window,target:target,action:nil)
+        else {throw Issue("滚动落点无法核对，请重新观察。")}
+        try guardrail?.checkClick(pid:pid,target:target,action:nil,hit:first,label:label)
+        try revalidate()
+        guard let fresh=try hit(point,pid:pid,window:window,target:target,action:nil),same(first,fresh)
+        else {throw Issue("滚动目标已变化，未派发。")}
+        _=try sendMouse(pid:pid,window:window,expectedID:nil,point:point,delivery:.wheel(delta))
+        record("wheel_sent")
+        return "已向列表位置派发一次滚轮事件，尚未核实是否滚动。请重新 observe 核对可见项和原字段。"
     }
     func click(pid:pid_t,window:AXUIElement?,expectedID:CGWindowID?=nil,target:AXUIElement,action:AXUIElement?,frame:CGRect?,point:CGPoint?,
                label:String,pointer:Bool,risky:Bool,custom:Bool=false,
@@ -409,7 +461,7 @@ enum ClickPolicy {
             try repeated(pid:pid,window:window,label:label,point:point,host:action,pointer:pointer,risky:risk)
             var pinnedID:CGWindowID?
             try await ClickPolicy.pointerSequence(move:{
-                pinnedID=try sendMouse(pid:pid,window:window,expectedID:expectedID,point:point,hover:true)
+                pinnedID=try sendMouse(pid:pid,window:window,expectedID:expectedID,point:point,delivery:.hover)
                 record("hover_sent")
             },settle:{
                 try await Task.sleep(for:.milliseconds(110))
@@ -422,7 +474,7 @@ enum ClickPolicy {
                 record("hover_verified")
             },commit:{
                 guard let pinnedID else {throw Issue("未确认悬停窗口，未点击。")}
-                _=try sendMouse(pid:pid,window:window,expectedID:pinnedID,point:point,hover:false)
+                _=try sendMouse(pid:pid,window:window,expectedID:pinnedID,point:point,delivery:.click)
             })
         }
         // Store before the first suspension, including when the next utterance

@@ -134,7 +134,7 @@ import ApplicationServices
         var items: [Int:Item] = [:]
         var routes: [Int:Item] = [:]
         var visible: [Int:CGRect] = [:]
-        var listItems=Set<Int>()
+        var listItems=[Int:ListScope]()
         var signatures=Set<Int>()
         var states=[AX:Readback]()
         var members=[Member:Int]()
@@ -566,13 +566,18 @@ import ApplicationServices
                     selected:data[6] as? Bool == true,modal:data[7] as? Bool == true)
     }
 
+    private struct ListScope {
+        let element:AX
+        let role:String
+        let group:Int
+    }
     private struct Branch {
         let element:AX
         let reportedParent:AX?
         let clip:CGRect?
         let group:Int
         let order:Int
-        let collection:String?
+        let collection:ListScope?
         let layer:String?
         let overlay:Bool
         let pressParent:Item?
@@ -609,7 +614,7 @@ import ApplicationServices
         let route:Item?
         let visible:CGRect?
         let group:Int
-        let inCollection:Bool
+        let collection:ListScope?
         var line:String
         var rank:Int
     }
@@ -736,7 +741,7 @@ import ApplicationServices
             if !inherit { group += 1 }
             // Descendants keep the nearest collection even across nested
             // wrappers. Equal captions in neighbouring lists remain distinct.
-            let collection = Self.lists.contains(role) ? "\(role)[\(group)]" : branch?.collection
+            let collection = Self.lists.contains(role) ? ListScope(element:parent,role:role,group:group) : branch?.collection
             let layer = Self.overlays.contains(role) ? role : branch?.layer
             let count = candidates.prefix(limit).prefix(while: { $0.onScreen }).count
             let recipient = role=="AXGroup" && press?.role=="AXGroup" && elements.count>1 ? nil:press
@@ -814,8 +819,8 @@ import ApplicationServices
             if windows, let frame { suffix += " \(Int(frame.width))×\(Int(frame.height))" }
             if !windows && !menu {
                 suffix += " " + Self.position(visible,in:s.frame,group:branch.group,order:branch.order)
-                if let collection=branch.collection {suffix+=" "+collection}
-                if let layer=branch.layer,branch.collection?.hasPrefix(layer+"[") != true {suffix+=" 层"+layer}
+                if let collection=branch.collection {suffix+=" \(collection.role)[\(collection.group)]"}
+                if let layer=branch.layer,branch.collection?.role != layer {suffix+=" 层"+layer}
                 if visible == nil { suffix += " 不可见" }
                 if visible != nil && !item.state.contains("禁用") { suffix += " 可点" }
             }
@@ -830,7 +835,7 @@ import ApplicationServices
                 groups[branch.group,default:[:]][branch.order]=visible
             }
             rows.append(Row(id:serial,item:item,route:route,visible:visible,group:branch.group,
-                            inCollection:branch.collection != nil,line:line,rank:rank))
+                            collection:branch.collection,line:line,rank:rank))
         }
         try checkScene(s)
         let alignments=groups.compactMapValues{Self.alignment(Array($0.values))}
@@ -872,7 +877,7 @@ import ApplicationServices
             if (!compared || row.item.role=="AXStaticText"),!continuing.contains(member),
                beforeClick?.signatures.contains(key)==false,!row.item.label.isEmpty {
                 changes.append("新出现")
-                if Self.tracksNewGroup(inCollection:row.inCollection,alignment:alignments[row.group]) {
+                if Self.tracksNewGroup(inCollection:row.collection != nil,alignment:alignments[row.group]) {
                     added[row.group,default:[]].insert(member)
                 }
             }
@@ -912,7 +917,7 @@ import ApplicationServices
             snap.items[row.id] = row.item
             snap.routes[row.id] = row.route
             snap.visible[row.id] = row.visible
-            if row.inCollection {snap.listItems.insert(row.id)}
+            snap.listItems[row.id]=row.collection
         }
         let partial=truncated || nextDeferred < deferred.count || !pending.isEmpty || !priority.isEmpty
         let usable=snap.visible.keys.contains { id in
@@ -1139,6 +1144,30 @@ import ApplicationServices
         return "已发出 \(key.name)，请 observe 核实变化。"
     }
 
+    // Recheck the actual ancestry. A recycled row in a neighbouring list
+    // can have the same caption and bounds as the original.
+    private func validateScroll(_ snap:Snapshot,_ item:Item,list:ListScope,point:CGPoint) throws {
+        try validate(snap,item,requireFocus:true)
+        guard flag(item.element,"AXVisible") != false,flag(item.element,kAXEnabledAttribute)==true,
+              item.frame?.contains(point)==true else {throw Issue("列表项不可见或未启用。")}
+        var cursor=item.element
+        for _ in 0..<24 {
+            guard let parent=ref(cursor,kAXParentAttribute),owned(parent,by:snap.scene.process.processIdentifier),
+                  let node=probe(parent),node.visible,flag(parent,kAXEnabledAttribute) != false,
+                  !Self.fields.contains(node.role),!equal(parent,snap.scene.window) else {break}
+            if Self.clips.contains(node.role),node.frame?.contains(point) != true {break}
+            if Self.lists.contains(node.role) {
+                guard equal(parent,list.element),node.role==list.role,inWindow(parent,snap.scene) else {break}
+                return
+            }
+            if Self.presses.contains(node.role) || canPress(parent) {
+                guard ["AXGroup","AXListItem","AXOption","AXCell","AXRow"].contains(node.role),
+                      let host=inspect(parent,role:node.role,frame:node.frame),!host.risk else {break}
+            }
+            cursor=parent
+        }
+        throw Issue("无法核对原列表及其可见范围，请重新观察。")
+    }
     func run(_ tool: String, id: Int?, text: String?, afterHover:() -> Void = {}) async throws -> String {
         guard !running else { throw Issue("上一条动作尚未结束。") }
         running = true
@@ -1156,6 +1185,20 @@ import ApplicationServices
         if tool == "key" || tool == "scroll" {
             guard id == nil, let text else { throw Issue("导航工具需要 text。") }
             return try await navigate(Self.shortcut(text,scroll:tool == "scroll"),snap)
+        }
+        if tool=="scroll_item" {
+            guard snap.scope=="observe",let window=snap.scene.window,let id,let item=snap.items[id],
+                  let list=snap.listItems[id],let box=snap.visible[id],let delta=ClickPolicy.wheelDelta(text),
+                  ["AXStaticText","AXListItem","AXOption","AXCell","AXRow"].contains(item.role),
+                  !item.risk,snap.routes[id]?.risk != true,!item.state.contains("禁用")
+            else {throw Issue("scroll_item 需要本轮 observe 中可见的普通列表项编号及 up 或 down。")}
+            let point=CGPoint(x:box.midX,y:box.midY)
+            try validateScroll(snap,item,list:list,point:point)
+            return try clicks.scrollItem(pid:snap.scene.process.processIdentifier,window:window,target:item.element,
+                                         point:point,label:item.label,delta:delta) {
+                try validateScroll(snap,item,list:list,point:point)
+                try checkScene(snap.scene,requireFocus:true)
+            }
         }
         guard let id, let t = snap.items[id], (tool == "type" || tool == "replace") == (text != nil) else {
             throw Issue("参数或编号无效，请重新观察。")
@@ -1187,7 +1230,7 @@ import ApplicationServices
             if !direct || target.risk || t.risk {
                 try await approve?("\(s.name) · 点按 \(target.role)「\(label.isEmpty ? "未命名":label)」\(target.state)")
             }
-            let custom=ClickPolicy.customPointer(role:t.role,host:action?.role,inList:snap.listItems.contains(id),
+            let custom=ClickPolicy.customPointer(role:t.role,host:action?.role,inList:snap.listItems[id] != nil,
                                                   visible:point != nil,risky:t.risk || target.risk)
             let feedback=try await clicks.click(pid:s.process.processIdentifier,window:snap.scope == "menu" ? nil:s.window,
                 target:e,action:action?.element,frame:visible,point:point,label:label,pointer:tool == "pointer",

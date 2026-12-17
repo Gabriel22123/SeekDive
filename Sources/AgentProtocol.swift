@@ -172,6 +172,7 @@ enum AgentAPI {
     """
     static func request(_ command:String,history:[AgentDecision],observation:AgentObservation,key:String) throws -> URLRequest {
         guard !key.isEmpty else {throw Issue("请在本机填写 DeepSeek 官方 Key。")}
+        try ModelTextPrivacy.validate(command,key:key)
         let planned=history.last{$0.action == .plan && $0.disposition=="applied"}
         let initial=planned==nil && observation.page.isEmpty && observation.bookmarks.isEmpty
         let opened=history.contains{$0.action == .open && $0.disposition=="applied"}

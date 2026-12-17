@@ -495,7 +495,7 @@ private struct SettingsPanel:View {
             Toggle("向 DeepSeek 发送前台窗口的单帧截图",isOn:$allowVision)
             Toggle("向 DeepSeek 发送文档正文",isOn:$allowFiles)
             Toggle("向 DeepSeek 发送剪贴板文本或覆盖剪贴板",isOn:$allowClipboard)
-            note("对应开关关闭时，不发送截图、文档正文或剪贴板文字，也不覆盖剪贴板。开启后，所有任务都可直接执行对应操作，无需逐次确认。")
+            note("关闭开关会禁止对应工具的新访问，无法撤回已发送的内容。文件搜索可返回文件名和父目录名，打开窗口里的可见文字仍可能发送给模型。开启后，所有任务都可直接使用对应工具。")
             note("关闭截图分享后，有系统权限时仍可在本机截图。DeepSeek 仍会收到相关界面文字，包括从画面中识别的文字。")
         }.toggleStyle(.switch).controlSize(.small)
     }
