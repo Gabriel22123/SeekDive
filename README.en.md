@@ -2,13 +2,13 @@
 
 [简体中文](README.md) · [Automated checks](.github/workflows/check.yml) · [Privacy and security](SECURITY.md) · [MIT](LICENSE)
 
-SeekDive is a macOS desktop assistant prototype powered by DeepSeek. Type a task or speak Mandarin to inspect the active window, locate controls, click buttons, or fill in fields. You can revise a task while it runs and follow progress in a compact floating bar.
+SeekDive is a macOS desktop assistant prototype powered by DeepSeek. Type a task or speak Mandarin to read the active window, click controls, or fill in fields. You can revise a task while it runs and follow progress in a floating bar.
 
-**Start in a window with non-sensitive test data.** The model can make mistakes and may click, type, or submit changes directly. Stopping a task cannot undo actions already delivered to another app. DeepSeek API requests can incur charges.
+**Start in a window with non-sensitive test data.** The model may make mistakes and can write or submit changes directly. Stopping a task cannot undo actions already taken. DeepSeek API requests can incur charges.
 
 ## Build from source
 
-Use macOS 26 with Xcode or Command Line Tools that include the macOS 26 SDK and Swift compiler. Run the following from the repository root to check shell syntax, validate property lists, type-check the app and credential service, and run offline tests. These checks require neither a signing identity nor an API key.
+Use macOS 26 with Xcode or Command Line Tools that include the macOS 26 SDK and Swift compiler. Run the offline checks from the repository root. These checks require neither a signing identity nor an API key.
 
 ```sh
 ./check.sh
@@ -58,6 +58,22 @@ SeekDive’s interface is in Chinese. The instructions below include the labels 
 
 Voice commands take effect once transcription finishes. Use a button or shortcut for an immediate stop. Closing the main window stops the task and dictation and clears the current session and desktop results.
 
+## Selecting and scrolling across columns
+
+In a blank test form with a time picker, try asking “Set the time in this form to 15:30, read back the full time, and leave the form open without submitting it.”
+
+- The model uses the original field value, control positions, and enabled states to infer what each column does and which to select first. Some pickers hold a partial selection until another column is clicked, even if it already highlights the desired value.
+- If an option is out of view, the model can target a visible, enabled list item in that column. SeekDive checks the window and target, sends one small scroll event, and prompts the model to inspect the column again to verify what moved and in which direction.
+- **Check the final values in the original field and any linked fields.** A click or scroll can leave the interface unchanged. Custom controls, identical labels in adjacent columns, or incomplete accessibility data can lead to wrong selections or failed actions.
+
+## Task memory and saved preferences
+
+**Task memory** keeps recent tool results in memory. After 14 entries, the model may also receive a short summary distinguishing attempted actions from changes it has read back. Window switches, amendments, and user takeovers require a fresh observation. The summary expires when the task ends or is cancelled.
+
+**Long-term memory** contains only preferences you add manually. Open **设置** (Settings) and choose **长期记忆** in the lower left. Try adding “Give the conclusion first, then list what needs verification.” You can edit, delete, or clear up to 20 notes of 240 characters each. SeekDive never turns conversations into saved notes automatically.
+
+Sharing with DeepSeek is off by default. When enabled, each main planning request can include all saved preferences that pass filtering. Notes are stored as local JSON with user-only permissions and no app-level encryption. Clearing notes removes the current file and disables sharing. Earlier requests cannot be recalled, and conversation excerpts may still repeat a preference. Closing the main window clears the session and keeps saved preferences.
+
 ## Privacy and limitations
 
 Mandarin transcription and OCR run on your Mac. Requests to DeepSeek can include your instructions, follow-up messages, excerpts from the last three exchanges, the active app name, and relevant text from Accessibility or OCR. A single task can make multiple billable requests.
@@ -70,7 +86,7 @@ The three switches under **数据分享与剪贴板** (Data Sharing and Clipboar
 
 Filters can miss secrets. Keep credentials and confidential information out of view, and check the floating bar and desktop results before sharing your screen.
 
-Bookmark search uses local Chrome profiles. Some custom-drawn controls may be inaccessible. Targeted mouse events depend on two undocumented CoreGraphics symbols, `CGEventSetWindowLocation` and `CGEventGetWindowLocation`. Silent Keychain reads use deprecated SecKeychain APIs. System updates may affect these features.
+Bookmark search uses local Chrome profiles. Targeted mouse events depend on two undocumented CoreGraphics symbols, `CGEventSetWindowLocation` and `CGEventGetWindowLocation`. Silent Keychain reads use deprecated SecKeychain APIs. System updates may affect these features.
 
 ## Troubleshooting
 
@@ -80,15 +96,15 @@ Bookmark search uses local Chrome profiles. Some custom-drawn controls may be in
 - **Dictation fails to start.** Check microphone access, the input device, and Mandarin dictation settings. Allow the speech assets to finish installing.
 - **A global shortcut is unavailable.** Use the window controls if another app has claimed the shortcut.
 
+## Checks and feedback
+
+`./check.sh` validates shell scripts, property lists, and Swift types. Its offline tests use simulated data to check multi-column selection, scroll events, interruption, memory, and sensitive text handling. These checks never control the desktop and cannot guarantee that the model will complete tasks in real apps.
+
+On branch pushes and pull requests, GitHub Actions checks Git history for common privacy risks before running the macOS tests. Run `python3 -I -B Tests/check-privacy.py` in a full clone to inspect existing commits. Review staged content, file names, commit messages and author details before pushing. Remote checks run after upload and cannot prevent initial disclosure.
+
+To help maintainers reproduce an issue, use fictional data. Share only sanitized steps, the macOS version, source revision, and expected and actual results. Omit real screenshots, raw requests, keys, and memory files. See [Privacy and security](SECURITY.md) for sensitive reports.
+
 SeekDive is an independent community project with no official affiliation with DeepSeek or Apple.
-
-## Task memory and saved preferences
-
-During a task, SeekDive keeps recent tool results in memory. After 14 entries, a compact summary helps the planner distinguish attempted actions from verified changes. Window switches, amendments and user takeovers invalidate old targets. The summary expires when the task ends or is cancelled. Session history is separate and clears when the main window closes.
-
-Open **设置** (Settings) and select **长期记忆** (Long-term memory) in the footer. Add, view, edit, or delete a preference, or clear all entries. You can save up to 20 notes of 240 characters each. SeekDive never turns conversations into saved notes automatically.
-
-Sharing is off by default. If enabled, every main planning request can include all saved preferences that pass filtering. Disabling sharing cannot recall previous requests. Notes are stored as local JSON with user-only permissions and no app-level encryption. Do not save secrets or sensitive personal data. See [Privacy and security](SECURITY.md).
 
 ## License
 

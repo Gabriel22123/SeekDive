@@ -2,7 +2,6 @@ name: macOS checks
 
 on:
   push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -10,7 +9,39 @@ permissions:
   contents: read
 
 jobs:
+  privacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          show-progress: false
+      - name: Inspect reachable history and the checked-out commit
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          scanner=Tests/check-privacy.py
+          source_ref=HEAD
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # Never run the pull request's copy of the scanner or its Python modules.
+            source_ref="${BASE_SHA:?}"
+            if ! git cat-file -e "$source_ref:$scanner" 2>/dev/null; then
+              source_ref="refs/remotes/origin/$DEFAULT_BRANCH"
+            fi
+          fi
+          if ! git cat-file -e "$source_ref:$scanner" 2>/dev/null; then
+            echo "Privacy check unavailable. Install the scanner on the trusted branch first."
+            exit 1
+          fi
+          git cat-file blob "$source_ref:$scanner" 2>/dev/null | /usr/bin/python3 -I -S -B -
+
   check:
+    needs: privacy
     runs-on: macos-26
     timeout-minutes: 15
     steps:
