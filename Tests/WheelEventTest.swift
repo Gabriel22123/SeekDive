@@ -24,5 +24,32 @@ import AppKit
             } catch is Issue {}
         }
         print("OK list scrolling constructs one window-bound vertical wheel event, invalid inputs rejected")
+        let row=CGRect(x:10,y:40,width:36,height:12)
+        var samples=[CGPoint]()
+        let hit=ClickExecutor.wheelAnchor(in:row){ point -> Int? in
+            samples.append(point)
+            return point.y<row.midY ? 17:nil
+        }
+        precondition(hit?.1==17 && hit?.0==samples.last && samples.count==4)
+        precondition(samples.allSatisfy{row.contains($0)})
+        let miss=ClickExecutor.wheelAnchor(in:row){ point -> Int? in
+            precondition(row.contains(point))
+            return nil
+        }
+        precondition(miss==nil)
+        samples.removeAll()
+        do {
+            _=try ClickExecutor.wheelAnchor(in:row){ point -> Int? in
+                samples.append(point)
+                throw Issue("window changed")
+            }
+            preconditionFailure("An unsafe hit must abort probing")
+        } catch is Issue {}
+        precondition(samples.count==1)
+        for invalid in [CGRect.zero,.infinite,.null] {
+            let point=ClickExecutor.wheelAnchor(in:invalid){ _ in 1 }
+            precondition(point==nil)
+        }
+        print("OK scroll probes stay in the clipped item, stop on a match and abort on unsafe hits")
     }
 }

@@ -70,6 +70,14 @@ import Foundation
         precondition(grouped.contains("当前可见的数字列"))
         precondition(grouped.contains("g3 x≈219 有点按记录 自上而下 30、31"))
         precondition(grouped.contains("g4 x≈620 自上而下 20、30") && !grouped.contains("30、40"))
+        precondition(grouped.contains("30、31  对应本轮编号 #2、#1"))
+        precondition(grouped.contains("20、30  对应本轮编号 #4、#3"))
+        let disabled = numbers.reversed().joined(separator:"\n")
+            .replacingOccurrences(of:"AXListBox[4] 可点",with:"AXListBox[4] 禁用")
+        let columns = AssistantAPI.groupedObservation(disabled)
+        precondition(columns.contains("20、30  对应本轮编号 —、—"))
+        let summary = columns.components(separatedBy:"纵向对齐线索").first!
+        precondition(!summary.contains("#4") && !summary.contains("#5"))
         precondition(grouped.components(separatedBy: "\n").filter { $0.hasPrefix("#") }.sorted() == numbers.sorted())
         let fresh = numbers.joined(separator: "\n")
             .replacingOccurrences(of:" 上次点按",with:"")
@@ -122,6 +130,11 @@ import Foundation
         precondition(open.1=="enabled" && closed.1=="disabled")
         precondition(closed.0.contains("若全部目标已经读回则立即 finish"))
         precondition(open.0.contains("目标未回填"))
+        let picker = try payload("#30 AXStaticText 7 g2.1 @310,120 AXList[2] 可点\n#31 AXStaticText 9 g2.2 @310,180 AXList[2] 可点\n#32 AXStaticText 3 g1.1 @110,120 AXList[1] 可点\n#33 AXStaticText 5 g1.2 @110,180 AXList[1] 可点")
+        precondition(picker.0.contains("当前有多列选项") && picker.1=="enabled")
+        precondition(!closed.0.contains("当前有多列选项"))
+        let unchanged=try payload("连续 3 次观察到相同内容，仅使用本次编号。\n#3 AXButton Green g1.1 @210,120 可按")
+        precondition(!unchanged.0.contains("当前有多列选项"))
         print("OK a past list click alone cannot keep the reasoning loop open after field readback")
     }
 

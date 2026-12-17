@@ -362,14 +362,31 @@ enum ClickPolicy {
         for event in events {event.postToPid(pid)}
         return id
     }
-    func scrollItem(pid:pid_t,window:AXUIElement,target:AXUIElement,point:CGPoint,label:String,
-                    delta:Int32,revalidate:() throws -> Void) throws -> String {
+    // The centre can hit another element at the edge of a clipped row.
+    // Only probe inside the same visible item. A foreign window, protected
+    // element or failed hit test throws immediately. Never try a different row.
+    static func wheelAnchor<T>(in visible:CGRect,probe:(CGPoint) throws -> T?) rethrows -> (CGPoint,T)? {
+        guard !visible.isNull,!visible.isInfinite,!visible.isEmpty else {return nil}
+        let center=CGPoint(x:visible.midX,y:visible.midY)
+        for point in probePoints(center:center,visible:visible) where visible.contains(point) {
+            if let recipient=try probe(point) {return (point,recipient)}
+        }
+        return nil
+    }
+    func scrollItem(pid:pid_t,window:AXUIElement,target:AXUIElement,visible:CGRect,label:String,
+                    delta:Int32,revalidate:(CGPoint) throws -> Void) throws -> String {
         try gate.guardDispatch()
-        guard !label.isEmpty,!MacControls.sensitive(label),!MacControls.consequential(label),
-              let first=try hit(point,pid:pid,window:window,target:target,action:nil)
-        else {throw Issue("滚动落点无法核对，请重新观察。")}
+        guard !label.isEmpty,!MacControls.sensitive(label),!MacControls.consequential(label)
+        else {throw Issue("不能在这个列表项上操作。")}
+        guard let (point,first)=try Self.wheelAnchor(in:visible,probe:{ candidate in
+            try hit(candidate,pid:pid,window:window,target:target,action:nil)
+        }) else {
+            record("wheel_hit_mismatch")
+            throw Issue("滚动落点与列表项不一致，未派发。请重新观察，在同一列中选择另一个完整可见的列表项作为滚动位置。")
+        }
+        if point != CGPoint(x:visible.midX,y:visible.midY) {record("wheel_offset")}
         try guardrail?.checkClick(pid:pid,target:target,action:nil,hit:first,label:label)
-        try revalidate()
+        try revalidate(point)
         guard let fresh=try hit(point,pid:pid,window:window,target:target,action:nil),same(first,fresh)
         else {throw Issue("滚动目标已变化，未派发。")}
         _=try sendMouse(pid:pid,window:window,expectedID:nil,point:point,delivery:.wheel(delta))

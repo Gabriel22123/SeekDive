@@ -1198,8 +1198,8 @@ import ApplicationServices
             let point=CGPoint(x:box.midX,y:box.midY)
             try validateScroll(snap,item,list:list,point:point)
             return try clicks.scrollItem(pid:snap.scene.process.processIdentifier,window:window,target:item.element,
-                                         point:point,label:item.label,delta:delta) {
-                try validateScroll(snap,item,list:list,point:point)
+                                         visible:box,label:item.label,delta:delta) { destination in
+                try validateScroll(snap,item,list:list,point:destination)
                 try checkScene(snap.scene,requireFocus:true)
             }
         }

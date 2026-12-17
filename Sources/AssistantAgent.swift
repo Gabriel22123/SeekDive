@@ -236,10 +236,10 @@ enum AssistantAPI {
         var output=Array(lines.prefix(first)),moved=Set<Int>()
         // AX sibling boundaries and visual columns need not coincide. Coordinates
         // are only hints. No choice, selection, or commitment is inferred locally.
-        var layout=[String](),numericColumns=[String]()
+        var layout=[String](),numericColumns=[(x:Int,line:String)]()
         for (id,items) in sections.prefix(8) {
             var positions=[Int](),visited=[Int]()
-            var values=[(x:Int,y:Int,label:String)]()
+            var values=[(x:Int,y:Int,label:String,ref:String)]()
             for item in items {
                 let line=lines[item.line]
                 guard let field=line.split(separator:" ").last(where:{$0.first=="@"}),
@@ -250,7 +250,8 @@ enum AssistantAPI {
                 if fields.count>=5,fields[2].count<=5,fields[2].allSatisfy(\.isNumber),
                    pair.count==2,let y=Int(pair[1]),(0...1000).contains(y),
                    line.contains(" AXList[") || line.contains(" AXListBox[") {
-                    values.append((x,y,String(fields[2])))
+                    let enabled=line.contains(" 可点") && !line.contains(" 禁用")
+                    values.append((x,y,String(fields[2]),enabled ? String(fields[0]):"—"))
                 }
                 if line.hasSuffix("上次点按 组仍可见") || line.hasSuffix("此前点按 组仍可见") {visited.append(x)}
             }
@@ -269,12 +270,15 @@ enum AssistantAPI {
                 guard rows.count>=2 else {continue}
                 let labels=rows.prefix(16).map(\.label).joined(separator:"、")
                 let touched=visited.contains(where:{$0>=col.x && $0-col.x<=7})
-                numericColumns.append("g\(id) x≈\(col.x) "+(touched ? "有点按记录 ":"")+"自上而下 "+labels+(rows.count>16 ? " …":""))
+                let refs=rows.prefix(16).map(\.ref).joined(separator:"、")
+                let heading="g\(id) x≈\(col.x) "+(touched ? "有点按记录 ":"")
+                let items="自上而下 "+labels+(rows.count>16 ? " …":"")
+                numericColumns.append((col.x,heading+items+"  对应本轮编号 "+refs))
             }
         }
         if numericColumns.count>1 {
             output.append("当前可见的数字列（可能只显示局部）")
-            output.append(contentsOf:numericColumns)
+            output.append(contentsOf:numericColumns.sorted{$0.x<$1.x}.map(\.line))
             output.append("逐列独立核对目标。某列看不到目标值时，可用该列可见项的编号调用 scroll_item，滚动后重新核对。")
         }
         if !layout.isEmpty {output.append("纵向对齐线索（横位置×项数，分组需核对） "+layout.joined(separator:" / "))}
@@ -380,16 +384,26 @@ enum AssistantAPI {
         guard !key.isEmpty else {throw Issue("请先连接 DeepSeek。")}
         let encoder=JSONEncoder()
         encoder.outputFormatting=[.sortedKeys,.withoutEscapingSlashes]
-        let encoded=try encoder.encode(currentContext(filteredContext(context,key:key)))
+        let current=currentContext(filteredContext(context,key:key))
+        let encoded=try encoder.encode(current)
         let stalled=context.steps.last?.call.action=="reassess"
         let rethink = !correctFormat && (stalled || reconsider(context.steps))
         let view=context.steps.last
         let afterList=view?.call.action=="observe" && view?.failed==false && !listTrace(context.steps.dropLast()).isEmpty
         let continued=afterList && (view?.result.contains(" 组仍可见")==true || view?.result.contains(" 新出现")==true)
         let repeated=view?.result.hasPrefix("连续 ")==true && view?.result.contains("次观察到相同内容，")==true
-        let reason = rethink || (!correctFormat && (continued || mixedControls(context.steps)))
+        let lists=view?.call.action=="observe" && view?.failed==false &&
+            current.steps.last?.result.contains("当前可见的数字列（可能只显示局部）\n")==true
+        let reason = rethink || (!correctFormat && (lists || continued || mixedControls(context.steps)))
         let reminder=correctFormat ? "\n上一条返回的格式无法解析，没有执行任何动作。重新根据当前上下文给出一个 JSON 对象。action 为字符串，id 如有必须是整数，text 如有必须是字符串，不需要的字段请省略。" :
-            (afterList || repeated) ? "\n先核对原字段，若全部目标已经读回则立即 finish，不要再次观察。若选择器仍展开且目标未回填，检查未处理部分，值不在对应列的可见范围时可用 scroll_item 滚动该列。不要在其他列补点。若连续两次内容相同，改用能带来新信息的工具或说明阻碍。仅返回一个 JSON。"+(repeated ? "同一界面已重复读取，请改变策略，不重复 observe。列表滚动需要 action=scroll_item，id 为该列当前可见项，text 为 up 或 down。":"") :
+            lists ? """
+
+            当前有多列选项。对照原字段格式，把各部分与从左到右的列对应起来。仅用本轮编号，— 表示该项不可点。以下示例只用来说明操作方法。
+            例如设定宽和高，已点宽度而弹层未收起，先核对高度列。所需高度可见就点它，即使原高度相同也可能要显式点选。若高度列从小到大，所需高度小于本列首项，使用 scroll_item，id 取该列可点项，text 填 up。大于末项则 down。切勿在宽度列找同名高度，或用 pointer 重试已点过的宽度。滚后再看方向与值。
+            根据实际数据自行决定下一步。不要用连续 observe 代替滚动。只输出一个工具 JSON。
+            """ :
+            afterList ? "\n先核对原字段，若全部目标已经读回则立即 finish，不要再次观察。若选择器仍展开且目标未回填，核对尚未处理的部分，不重复已派发的操作。仅返回一个 JSON。" :
+            repeated ? "\n同一界面已重复读取，当前编号有效。请结合任务选择能推进下一步的控件或其他工具，已达成就 finish。不要重复 observe。只输出一个 JSON。" :
             (rethink ? "\n刚才的操作可能暂存或未推进。核对可见选项和字段，不要重复同一次点击或同一种观察。仅返回一个工具调用 JSON。" :
             (reason ? "\n先判断当前处于编辑前还是选择中。编辑前从字段名附近找到显示当前值的交互控件，展开后再找新出现的选项。仅返回一个工具调用 JSON。":""))
         let messages=[["role":"system","content":instructions+reminder],["role":"user","content":String(decoding:encoded,as:UTF8.self)]]
