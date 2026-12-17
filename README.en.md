@@ -63,12 +63,13 @@ Voice commands take effect once transcription finishes. Use a button or shortcut
 In a blank test form with a time picker, try asking “Set the time in this form to 15:30, read back the full time, and leave the form open without submitting it.”
 
 - The model uses the original field value, control positions, and enabled states to infer what each column does and which to select first. Some pickers hold a partial selection until another column is clicked, even if it already highlights the desired value.
+- On crowded screens, SeekDive reserves some space for visible lists and takes turns sampling options from each. The app may still expose an incomplete set of controls.
 - If an option is out of view, the model can target a visible, enabled list item in that column. SeekDive checks the window and target, sends one small scroll event, and prompts the model to inspect the column again to verify what moved and in which direction.
 - **Check the final values in the original field and any linked fields.** A click or scroll can leave the interface unchanged. Custom controls, identical labels in adjacent columns, or incomplete accessibility data can lead to wrong selections or failed actions.
 
 ## Task memory and saved preferences
 
-**Task memory** keeps recent tool results in memory. After 14 entries, the model may also receive a short summary distinguishing attempted actions from changes it has read back. Window switches, amendments, and user takeovers require a fresh observation. The summary expires when the task ends or is cancelled.
+**Task memory** keeps recent tool results in memory. Consecutive identical observations keep only the newest IDs so they do not crowd out earlier actions. Each model request still counts toward usage. After 14 entries, the model may also receive a short summary distinguishing attempted actions from changes it has read back. Window switches, amendments, and user takeovers require a fresh observation. The summary expires when the task ends or is cancelled.
 
 **Long-term memory** contains only preferences you add manually. Open **设置** (Settings) and choose **长期记忆** in the lower left. Try adding “Give the conclusion first, then list what needs verification.” You can edit, delete, or clear up to 20 notes of 240 characters each. SeekDive never turns conversations into saved notes automatically.
 

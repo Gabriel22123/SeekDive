@@ -27,6 +27,7 @@ import Foundation
         try checkPrivacy()
         try await checkMemoryRevocation()
         try await checkAmendment()
+        try await checkDuplicateReads()
         try await checkProgress(looping: false)
         try await checkProgress(looping: true)
     }
@@ -195,6 +196,47 @@ import Foundation
         let current = try await session.run(revision: 1) { AssistantCall(action: "observe") }
         precondition(current.action == "observe")
         print("OK live amendment discards a late decision and accepts a new one")
+    }
+
+    // A committed interaction must survive more than one history window
+    // of identical reads. Only the most recent target ID can remain live.
+    static func checkDuplicateReads() async throws {
+        let reader=Repeater()
+        let agent=AssistantAgent(reader,session:AssistantSession(),key:{"offline"},gate:Takeover(input:{0}),
+            decide:{ context,_ in
+                if reader.reads==1 && !reader.pressed {return AssistantReply(call:AssistantCall(action:"press",id:1))}
+                if reader.reads<18 {return AssistantReply(call:AssistantCall(action:"observe"))}
+                precondition(context.steps.map(\.call.action)==["observe","press","observe","reassess"])
+                let latest=AssistantAPI.currentContext(context).steps[2].result
+                precondition(latest.contains("#18 ") && !latest.contains("#17 ") && latest.contains("点过「Blue」"))
+                for retry in [false,true] {
+                    let request=try AssistantAPI.request(context,key:"offline",correctFormat:retry)
+                    let body=try JSONSerialization.jsonObject(with:request.httpBody!) as! [String:Any]
+                    let system=(body["messages"] as! [[String:String]])[0]["content"]!
+                    precondition(system.contains("不要再次原样观察") && system.contains("格式无法解析")==retry)
+                }
+                return AssistantReply(call:AssistantCall(action:"finish",text:"done"))
+            },pause:{throw $0})
+        let result=try await agent.run("Inspect selection",recent:[],input:.text,progress:{_ in})
+        precondition(reader.pressed && reader.reads==18 && result.timing.count==20)
+        print("OK identical scans keep the prior action, newest IDs, retry hints and request count")
+    }
+
+    @MainActor private final class Repeater:AssistantToolbox {
+        let environment="fixture"
+        var reads=0
+        var pressed=false
+        func perform(_ call:AssistantCall) async throws -> AssistantToolResult {
+            if call.action=="press" {
+                precondition(!pressed && reads==1 && call.id==1)
+                pressed=true
+                return AssistantToolResult("sent")
+            }
+            precondition(call.action=="observe")
+            reads+=1
+            return AssistantToolResult("#\(reads) AXStaticText Blue g\(reads).1 @210,420 AXList[\(reads)] 可点")
+        }
+        func close() {}
     }
 
     static func checkProgress(looping: Bool) async throws {

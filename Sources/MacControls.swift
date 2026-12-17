@@ -662,7 +662,7 @@ import ApplicationServices
     // or expanded group must not consume the entire budget before another
     // region of the window gets a single row. No labels participate in ranking.
     static func observationIndices(_ rows:[(rank:Int, box:CGRect?, length:Int)],
-                                   in window:CGRect?, budget:Int) -> [Int] {
+                                   in window:CGRect?, budget:Int, listGroups:[Int:Int] = [:]) -> [Int] {
         let ordered = rows.indices.sorted { (rows[$0].rank,$0) < (rows[$1].rank,$1) }
         if rows.reduce(0, { $0 + $1.length }) <= budget { return ordered }
         var remaining = budget
@@ -677,8 +677,11 @@ import ApplicationServices
         if let window, window.width > 0, window.height > 0, !window.isInfinite {
             var depth = [Int:Int]()
             var visible = [(round:Int,rank:Int,index:Int)]()
-            for i in ordered where (1...4).contains(rows[i].rank) {
+            var lists = [Int:[(y:CGFloat,index:Int)]]()
+            for i in ordered where (0...4).contains(rows[i].rank) {
                 guard let box = visiblePart(rows[i].box,in:window) else {continue}
+                if let group=listGroups[i] {lists[group,default:[]].append((box.midY,i))}
+                if rows[i].rank==0 {continue}
                 let x = min(9,Int(10 * ((box.midX-window.minX)/window.width)))
                 let y = min(7,Int(8 * ((box.midY-window.minY)/window.height)))
                 let cell = y*10 + x
@@ -687,6 +690,19 @@ import ApplicationServices
             }
             visible.sort { ($0.round,$0.rank,$0.index) < ($1.round,$1.rank,$1.index) }
             for entry in visible where entry.rank <= 2 && remaining - rows[entry.index].length >= budget/2 {
+                include(entry.index)
+            }
+            // Several lists and unrelated controls can occupy the same grid
+            // cell. Give each list a turn before returning to spatial sampling.
+            // Rebuild from the current viewport, including after scrolling.
+            let floor = max(0,remaining-budget/4)
+            var options = [(round:Int,group:Int,index:Int)]()
+            for (group,items) in lists where items.count>=2 {
+                let pending=items.filter{!chosen.contains($0.index)}.sorted{($0.y,$0.index)<($1.y,$1.index)}
+                for (round,item) in pending.enumerated() {options.append((round,group,item.index))}
+            }
+            options.sort { ($0.round,$0.group) < ($1.round,$1.group) }
+            for entry in options where remaining-rows[entry.index].length >= floor {
                 include(entry.index)
             }
             for entry in visible { include(entry.index) }
@@ -911,8 +927,14 @@ import ApplicationServices
         }
         // Preserve useful context even if repeated background controls use up
         // the text budget. Only IDs actually shown may be used on the next turn.
+        var listGroups = [Int:Int]()
+        for (i,row) in rows.enumerated() where row.visible != nil && !row.item.label.isEmpty {
+            guard let list=row.collection,list.role=="AXList" || list.role=="AXListBox",
+                  ["AXStaticText","AXListItem","AXOption","AXCell","AXRow"].contains(row.item.role) else {continue}
+            listGroups[i]=list.group
+        }
         let indices = Self.observationIndices(rows.map { ($0.rank,$0.visible,$0.line.count) },
-                                             in:windows || menu ? nil:s.frame,budget:9750-text.count)
+                                             in:windows || menu ? nil:s.frame,budget:9750-text.count,listGroups:listGroups)
         if indices.count < rows.count {truncated = true}
         for index in indices {
             let row = rows[index]

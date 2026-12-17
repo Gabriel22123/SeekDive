@@ -388,25 +388,28 @@ enum AssistantAPI {
         let encoded=try encoder.encode(current)
         let stalled=context.steps.last?.call.action=="reassess"
         let rethink = !correctFormat && (stalled || reconsider(context.steps))
-        let view=context.steps.last
-        let afterList=view?.call.action=="observe" && view?.failed==false && !listTrace(context.steps.dropLast()).isEmpty
+        let visibleSteps=context.steps.dropLast(stalled ? 1 : 0)
+        let view=visibleSteps.last
+        let afterList=view?.call.action=="observe" && view?.failed==false && !listTrace(visibleSteps.dropLast()).isEmpty
         let continued=afterList && (view?.result.contains(" 组仍可见")==true || view?.result.contains(" 新出现")==true)
         let repeated=view?.result.hasPrefix("连续 ")==true && view?.result.contains("次观察到相同内容，")==true
         let lists=view?.call.action=="observe" && view?.failed==false &&
-            current.steps.last?.result.contains("当前可见的数字列（可能只显示局部）\n")==true
-        let reason = rethink || (!correctFormat && (lists || continued || mixedControls(context.steps)))
-        let reminder=correctFormat ? "\n上一条返回的格式无法解析，没有执行任何动作。重新根据当前上下文给出一个 JSON 对象。action 为字符串，id 如有必须是整数，text 如有必须是字符串，不需要的字段请省略。" :
+            current.steps.dropLast(stalled ? 1 : 0).last?.result.contains("当前可见的数字列（可能只显示局部）\n")==true
+        let reason = rethink || (!correctFormat && (repeated || lists || continued || mixedControls(context.steps)))
+        let formatHint=correctFormat ? "\n上一条返回的格式无法解析，没有执行任何动作。重新根据当前上下文给出一个 JSON 对象。action 为字符串，id 如有必须是整数，text 如有必须是字符串，不需要的字段请省略。" : ""
+        let repeatHint=repeated ? "\n同一界面已重复读取，当前编号有效。不要再次原样观察。核对已有操作与实际读回结果，选择能推进任务的下一步，已完成就 finish。若无可行操作则说明具体阻碍。" : ""
+        let reminder =
             lists ? """
 
             当前有多列选项。对照原字段格式，把各部分与从左到右的列对应起来。仅用本轮编号，— 表示该项不可点。以下示例只用来说明操作方法。
             例如设定宽和高，已点宽度而弹层未收起，先核对高度列。所需高度可见就点它，即使原高度相同也可能要显式点选。若高度列从小到大，所需高度小于本列首项，使用 scroll_item，id 取该列可点项，text 填 up。大于末项则 down。切勿在宽度列找同名高度，或用 pointer 重试已点过的宽度。滚后再看方向与值。
-            根据实际数据自行决定下一步。不要用连续 observe 代替滚动。只输出一个工具 JSON。
+            一次处理一个原字段，先核对正在编辑的字段对应哪个目标，再逐列检查。滚动后若该列的可见值没有变化，检查是否已到边界、顺序是否循环、位置是否正确，不要反复向同一方向滚动。根据实际数据自行决定下一步。只输出一个工具 JSON。
             """ :
             afterList ? "\n先核对原字段，若全部目标已经读回则立即 finish，不要再次观察。若选择器仍展开且目标未回填，核对尚未处理的部分，不重复已派发的操作。仅返回一个 JSON。" :
-            repeated ? "\n同一界面已重复读取，当前编号有效。请结合任务选择能推进下一步的控件或其他工具，已达成就 finish。不要重复 observe。只输出一个 JSON。" :
+            repeated ? "" :
             (rethink ? "\n刚才的操作可能暂存或未推进。核对可见选项和字段，不要重复同一次点击或同一种观察。仅返回一个工具调用 JSON。" :
             (reason ? "\n先判断当前处于编辑前还是选择中。编辑前从字段名附近找到显示当前值的交互控件，展开后再找新出现的选项。仅返回一个工具调用 JSON。":""))
-        let messages=[["role":"system","content":instructions+reminder],["role":"user","content":String(decoding:encoded,as:UTF8.self)]]
+        let messages=[["role":"system","content":instructions+reminder+repeatHint+formatHint],["role":"user","content":String(decoding:encoded,as:UTF8.self)]]
         var r=URLRequest(url:URL(string:"https://api.deepseek.com/chat/completions")!,timeoutInterval:40)
         r.httpMethod="POST"
         r.setValue("application/json",forHTTPHeaderField:"Content-Type")
@@ -644,6 +647,12 @@ enum AssistantAPI {
                         var count=1
                         if let last=lastObservation,last.action==call.action,last.signature==signature {
                             count=last.count+1
+                            // Coalesce adjacent equal reads before the history limit.
+                            // Never drop an intervening failure, wait or mutation.
+                            // Every read still counts against the progress and request limits.
+                            if let previous=log.last,previous.call.action==call.action,!previous.failed {
+                                log.removeLast()
+                            }
                             result="连续 \(count) 次观察到相同内容，仅使用本次编号。\n"+result
                         }
                         lastObservation=(call.action,signature,count)
