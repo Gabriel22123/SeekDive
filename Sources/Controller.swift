@@ -40,7 +40,11 @@ struct QueuedPhrase:Identifiable {
     @Published private(set) var agentAnswers=[AgentAnswer]()
     @Published private(set) var launchTicks=0
     private let unified:Bool
-    var assistantDecide:AssistantAgent.Decide=AssistantAPI.next
+    var assistantDecide:AssistantAgent.Decide = { context,key in
+        try await AssistantAPI.withPreferences(context,key:key,preferences:{
+            LongTermMemory.shared.modelNotes(key:key)
+        })
+    }
     @Published var draft=""
     @Published var permissionNeeded=false
     @Published private(set) var waitReason=""

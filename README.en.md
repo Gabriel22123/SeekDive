@@ -82,6 +82,14 @@ Bookmark search uses local Chrome profiles. Some custom-drawn controls may be in
 
 SeekDive is an independent community project with no official affiliation with DeepSeek or Apple.
 
+## Task memory and saved preferences
+
+During a task, SeekDive keeps recent tool results in memory. After 14 entries, a compact summary helps the planner distinguish attempted actions from verified changes. Window switches, amendments and user takeovers invalidate old targets. The summary expires when the task ends or is cancelled. Session history is separate and clears when the main window closes.
+
+Open **设置** (Settings) and select **长期记忆** (Long-term memory) in the footer. Add, view, edit, or delete a preference, or clear all entries. You can save up to 20 notes of 240 characters each. SeekDive never turns conversations into saved notes automatically.
+
+Sharing is off by default. If enabled, every main planning request can include all saved preferences that pass filtering. Disabling sharing cannot recall previous requests. Notes are stored as local JSON with user-only permissions and no app-level encryption. Do not save secrets or sensitive personal data. See [Privacy and security](SECURITY.md).
+
 ## License
 
 [MIT](LICENSE) · Copyright © 2026 SeekDive Contributors

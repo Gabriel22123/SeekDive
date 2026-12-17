@@ -6,7 +6,7 @@ enum SeekDiveStyle {
     static let teal=Color(red:0.02,green:0.62,blue:0.53)
     static let surface=Color(nsColor:.controlBackgroundColor)
     static let stroke=Color.primary.opacity(0.10)
-    static let privacy="任务、补充内容、近三轮对话和相关界面文字会发给 DeepSeek。开麦后逐句发送。"
+    static let privacy="任务、近三轮对话、界面文字和已开启共享的记忆会发给 DeepSeek。开麦后逐句发送。"
 }
 
 struct StopTaskButton:View {

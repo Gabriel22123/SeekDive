@@ -209,6 +209,7 @@ enum LocalOCR {
         let list = try await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:true)
         return list.windows.filter { w in
             guard let app=w.owningApplication else { return false }
+            if let own=Bundle.main.bundleIdentifier,app.bundleIdentifier==own {return false}
             return app.processID != ProcessInfo.processInfo.processIdentifier && w.windowLayer==0 &&
                 w.frame.width>140 && w.frame.height>90 && !app.applicationName.isEmpty
         }

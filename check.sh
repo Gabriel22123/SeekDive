@@ -29,10 +29,17 @@ echo "OK SeekDive app and credential service typechecked"
 swiftc "${flags[@]}" Sources/Core.swift Tests/ModelPrivacyTest.swift -o "$work/privacy"
 "$work/privacy"
 
-swiftc "${flags[@]}" Sources/{Core,Takeover,BookmarkStore,AgentProtocol,AssistantAgent}.swift \
+swiftc "${flags[@]}" Sources/{Core,Takeover,BookmarkStore,AgentProtocol,AssistantAgent,TaskMemory}.swift \
     Tests/OfflineChecks.swift -o "$work/offline-checks"
 "$work/offline-checks"
 
 swiftc "${flags[@]}" Sources/{Core,Takeover,Screen,WindowFeed,ClickExecutor,MacControls}.swift \
     "$work/CredentialIdentity.swift" Tests/WheelEventTest.swift -o "$work/wheel-checks"
 "$work/wheel-checks"
+
+swiftc "${flags[@]}" Sources/{Core,LongTermMemory}.swift Tests/LongTermMemoryTest.swift -o "$work/preferences"
+"$work/preferences"
+
+swiftc "${flags[@]}" Sources/{Core,Takeover,BookmarkStore,AgentProtocol,AssistantAgent,TaskMemory}.swift \
+    Tests/TaskMemoryTest.swift -o "$work/task-memory"
+"$work/task-memory"

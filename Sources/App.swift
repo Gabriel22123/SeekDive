@@ -482,7 +482,7 @@ private struct SettingsPanel:View {
                 }
             }
             if !c.credentialNotice.isEmpty {Text(c.credentialNotice).font(.callout).foregroundStyle(.orange)}
-            note("任务、最近三轮对话和相关界面文字会发往 DeepSeek。")
+            note("任务、近三轮对话和相关界面文字会发往 DeepSeek。开启长期记忆共享后，还会附上已保存的偏好。")
         }
     }
     private var sharing:some View {
@@ -562,8 +562,12 @@ private struct SettingsPanel:View {
             }.scrollIndicators(.visible).frame(height:388)
             Divider()
             HStack {
+                MemoryAccessButton(c:c,containsKey:{ text in
+                    [c.apiKey,key.trimmingCharacters(in:.whitespacesAndNewlines)]
+                        .contains { !$0.isEmpty && text.contains($0) }
+                })
                 Spacer()
-                Button("关闭"){dismiss()}.help("放弃未应用的密钥更改，保留数据分享与剪贴板设置")
+                Button("关闭"){dismiss()}.help("放弃未应用的密钥更改，保留已保存的记忆和分享设置")
                 Button(key.isEmpty && c.savedCredential ? "应用" : "保存并应用"){
                     let value=key.trimmingCharacters(in:.whitespacesAndNewlines)
                     guard !value.isEmpty else {

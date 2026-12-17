@@ -332,6 +332,9 @@ import ApplicationServices
     }
     static func checkApplication(_ p:NSRunningApplication) throws {
         let bundle = (p.bundleIdentifier ?? "").lowercased()
+        guard p.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              !bundle.hasPrefix(CredentialIdentity.host.lowercased())
+        else { throw Issue("不能操作助手自己的窗口。") }
         guard !["com.apple.passwords","com.apple.keychainaccess","com.apple.securityagent",
                 "com.apple.security.keychain-circle-notification","com.apple.loginwindow"].contains(bundle),
               !["1password","bitwarden","lastpass","keepass"].contains(where: bundle.contains)

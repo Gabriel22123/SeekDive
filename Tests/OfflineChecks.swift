@@ -23,7 +23,9 @@ import Foundation
     static func main() async throws {
         checkPicker()
         checkListHistory()
+        try checkCompletionAfterList()
         try checkPrivacy()
+        try await checkMemoryRevocation()
         try await checkAmendment()
         try await checkProgress(looping: false)
         try await checkProgress(looping: true)
@@ -57,6 +59,28 @@ import Foundation
         precondition(view.contains("点过x=310") && view.contains("选择可能暂存"))
         precondition(view.components(separatedBy: "\n").filter { $0.hasPrefix("#") }.sorted() == rows.sorted())
         print("OK picker keeps both columns and the pending selection, expires old targets")
+        let numbers = [
+            "#1 AXStaticText 31 g3.1 @220,410 AXList[3] 可点 组仍可见",
+            "#2 AXStaticText 30 g3.2 @219,380 AXList[3] 可点 上次点按 组仍可见",
+            "#3 AXStaticText 30 g4.1 @621,410 AXListBox[4] 可点 组仍可见",
+            "#4 AXStaticText 20 g4.2 @620,380 AXListBox[4] 可点 组仍可见",
+            "#5 AXStaticText 40 g4.3 @621,470 AXListBox[4] 不可见 组仍可见"
+        ]
+        let grouped = AssistantAPI.groupedObservation(numbers.joined(separator: "\n"))
+        precondition(grouped.contains("当前可见的数字列"))
+        precondition(grouped.contains("g3 x≈219 有点按记录 自上而下 30、31"))
+        precondition(grouped.contains("g4 x≈620 自上而下 20、30") && !grouped.contains("30、40"))
+        precondition(grouped.components(separatedBy: "\n").filter { $0.hasPrefix("#") }.sorted() == numbers.sorted())
+        let fresh = numbers.joined(separator: "\n")
+            .replacingOccurrences(of:" 上次点按",with:"")
+            .replacingOccurrences(of:" 组仍可见",with:"")
+        let scrolled = AssistantAPI.groupedObservation(fresh)
+        precondition(scrolled.contains("当前列表组 g3") && scrolled.contains("自上而下 20、30"))
+        precondition(!scrolled.contains("新增") && !scrolled.contains("点按记录"))
+        let old = AssistantAgent.observationSignature(numbers[0])
+        precondition(old == AssistantAgent.observationSignature("#9 AXStaticText 31 g9.1 @220,410 AXList[8] 可点 组仍可见"))
+        precondition(old != AssistantAgent.observationSignature("#9 AXStaticText 32 g9.1 @220,410 AXList[8] 可点 组仍可见"))
+        print("OK numeric lists keep duplicate labels in separate columns, visible values ordered by position")
     }
 
     static func checkListHistory() {
@@ -81,6 +105,26 @@ import Foundation
         print("OK prior list operations survive OCR reads, expire on interruption, never reuse action IDs")
     }
 
+    static func checkCompletionAfterList() throws {
+        let press=AssistantStep(call:AssistantCall(action:"press",id:34),result:"sent",failed:false,
+                                target:"AXStaticText Green g3.1 @325,420 AXList[3] 可点")
+        func payload(_ rows:String) throws -> (String,String) {
+            let current=AssistantStep(call:AssistantCall(action:"observe"),result:rows,failed:false)
+            let context=AssistantContext(task:"Set color",updates:[],recent:[],environment:"test",steps:[press,current])
+            let request=try AssistantAPI.request(context,key:"offline-key")
+            let body=try JSONSerialization.jsonObject(with:request.httpBody!) as! [String:Any]
+            let system=(body["messages"] as! [[String:String]])[0]["content"]!
+            let thinking=(body["thinking"] as! [String:String])["type"]!
+            return (system,thinking)
+        }
+        let open=try payload("#71 AXStaticText Green g9.1 @325,420 AXList[9] 可点 上次点按 组仍可见")
+        let closed=try payload("#72 AXButton Green g1.1 @325,200 可按")
+        precondition(open.1=="enabled" && closed.1=="disabled")
+        precondition(closed.0.contains("若全部目标已经读回则立即 finish"))
+        precondition(open.0.contains("目标未回填"))
+        print("OK a past list click alone cannot keep the reasoning loop open after field readback")
+    }
+
     static func checkPrivacy() throws {
         let key="fixture-value-only"
         let defaults=UserDefaults(suiteName:UUID().uuidString)!
@@ -97,6 +141,31 @@ import Foundation
             preconditionFailure("Sensitive nested search was accepted")
         } catch is Issue {}
         print("OK disabled tool results removed, recent turns and amendments masked, private nested search rejected")
+    }
+
+    static func checkMemoryRevocation() async throws {
+        let context=AssistantContext(task:"Choose the display format",updates:[],recent:[],
+                                     environment:"fixture",steps:[],taskMemory:["partial choice"])
+        var notes=["use compact dates","password=forbidden-sample",String(repeating:"x",count:241)]
+        var count=0
+        let reply=try await AssistantAPI.decision(context,key:"offline",preferences:{notes}) { request in
+            count+=1
+            let packet=try JSONSerialization.jsonObject(with:request.httpBody!) as! [String:Any]
+            let messages=packet["messages"] as! [[String:String]]
+            precondition(!messages[0]["content"]!.contains("use compact dates"))
+            let input=try JSONSerialization.jsonObject(with:Data(messages[1]["content"]!.utf8)) as! [String:Any]
+            precondition(input["taskMemory"] as? [String]==["partial choice"])
+            if count==1 {
+                precondition(input["savedPreferences"] as? [String]==["use compact dates"])
+                notes.removeAll()
+            } else {
+                precondition(input["savedPreferences"]==nil)
+            }
+            let message=count==1 ? "malformed" : #"{"action":"observe"}"#
+            return (try JSONSerialization.data(withJSONObject:["model":"fixture","choices":[["message":["content":message]]]]),200)
+        }
+        precondition(count==2 && reply.call.action=="observe" && context.savedPreferences==nil)
+        print("OK manual preferences kept out of system instructions and refreshed before a model retry")
     }
 
     static func checkAmendment() async throws {

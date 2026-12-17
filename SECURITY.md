@@ -13,6 +13,14 @@ SeekDive 会把任务和相关界面文字发送到 DeepSeek 的官方接口。�
 
 关闭分享会阻止对应工具的新访问。后续规划请求会省略已关闭工具的直接返回内容。模型已生成的摘要、先前的指令和当前窗口仍可能包含相关信息。关掉主窗口可以清空本次本地会话，无法撤回已发送的请求。
 
+## 本地记忆 / Local memory
+
+长期记忆仅存放用户手动输入的偏好。标准构建的路径为 `~/Library/Application Support/org.seekdive.desktop/Memory/notes.json`。自定义应用标识时以对应标识替换目录名。目录权限为 0700，文件权限为 0600。文件没有应用层加密，同一账号的其他进程仍可能读取它。清空会移除当前文件并关闭共享，不能删除已有备份或已经发出的内容。
+
+关闭共享或删除记忆后，规划器不会再直接附上这些偏好。已经复述偏好的对话和工具结果仍可能随当前会话发送。关闭主窗口可以清空本次会话。
+
+Only manually saved preferences persist in the file above. The file is plain JSON with owner-only permissions. Processes running as the same user may be able to read it. Turning on sharing includes all eligible notes in the main planner’s requests. The app checks that setting again before retrying. Clearing notes removes the live file and disables sharing. Existing backups and prior requests may still contain copies. Conversation and tool results that repeat a note can still be sent after deletion or opt-out. Close the main window to clear the current session.
+
 ## Reporting a security issue
 
 Avoid posting credentials, private screenshots, raw requests, or personal details in issues. For a sensitive report, use the repository’s **Security** tab and **Report a vulnerability** if available. Reproduce the problem with synthetic data. Include the source revision, macOS version, enabled data switches, expected behavior and actual behavior. Revoke any exposed credentials with their provider.
