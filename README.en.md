@@ -46,7 +46,7 @@ SeekDive’s interface is in Chinese. The instructions below include the labels 
 ## Work with a running task
 
 - **Change the task** by sending another message or speaking while the assistant works. Once the current task finishes, the next instruction starts a new task.
-- **Keep listening** by clicking the microphone once. Pause for about 0.8 seconds after each sentence to send it automatically. Nearby speech may trigger commands. Clicking the microphone again ends dictation and leaves the active task running.
+- **Keep listening** by clicking the microphone once. A pause of about 0.4 to 0.8 seconds ends a phrase. Short phrases with a stable preview finish sooner. Only the final transcript is sent. A long pause mid-sentence may split a request in two. Nearby speech may trigger commands. Clicking the microphone again ends dictation and leaves the active task running.
 - **Take control** with your keyboard or mouse. SeekDive pauses desktop actions and can resume after about 1.8 seconds of inactivity. If it displays **等你补充**, answer the question. For a manual pause, click **继续** or say “继续” to resume.
 - **Watch progress** by clicking the collapse button or pressing **⌃⇧Space**. Click the floating bar to expand it. Text and screenshots can appear on the desktop. Select **关闭所有桌面贴片** in the app menu to dismiss all results.
 

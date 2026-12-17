@@ -20,7 +20,45 @@ import Foundation
 }
 
 @main @MainActor struct OfflineChecks {
+    static func checkVoicePauses() {
+        func makePhrase(_ text:String, voicedMS:Double=800) -> VoiceBoundary {
+            var b=VoiceBoundary()
+            precondition(b.feed(rms:0.04,ms:voicedMS) == .begin)
+            b.updatePreview(text)
+            return b
+        }
+        func expectSilence(_ b:inout VoiceBoundary, frames:Int) {
+            for _ in 1..<frames {precondition(b.feed(rms:0,ms:40) == .append)}
+            precondition(b.feed(rms:0,ms:40) == .finish)
+        }
+        var short=makePhrase("现在几点了")
+        expectSilence(&short,frames:11)
+        // An old decoder may still publish a final preview after the endpoint.
+        short.updatePreview("上一句的结果")
+        precondition(short.feed(rms:0.04,ms:100) == .begin)
+        expectSilence(&short,frames:20)
+        var long=makePhrase("读一下最新的文章",voicedMS:3200)
+        expectSilence(&long,frames:15)
+        for text in ["","停止","停止。","先找到文件然后","先查一下，","请把它改成"] {
+            var b=makePhrase(text)
+            expectSilence(&b,frames:20)
+        }
+        var revised=makePhrase("查一下")
+        for _ in 0..<10 {precondition(revised.feed(rms:0,ms:40) == .append)}
+        revised.updatePreview("查一下天气")
+        precondition(revised.feed(rms:0,ms:40) == .append)
+        revised.updatePreview("查一下天气")
+        precondition(revised.feed(rms:0,ms:40) == .append)
+        precondition(revised.feed(rms:0,ms:40) == .finish)
+        var resumed=makePhrase("打开文件夹")
+        for _ in 0..<10 {precondition(resumed.feed(rms:0,ms:40) == .append)}
+        precondition(resumed.feed(rms:0.1,ms:40) == .append)
+        expectSilence(&resumed,frames:11)
+        print("OK adaptive pauses, revisions, incomplete phrases, late previews and resumed speech")
+    }
+
     static func main() async throws {
+        checkVoicePauses()
         checkPicker()
         checkListHistory()
         try checkCompletionAfterList()

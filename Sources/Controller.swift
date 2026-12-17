@@ -302,6 +302,9 @@ struct QueuedPhrase:Identifiable {
         choose(nil)
         if let observer=appObserver {NSWorkspace.shared.notificationCenter.removeObserver(observer);appObserver=nil}
         wake.remove();presentResult=nil;compact=false;draft=""
+        // The offline benchmark inspects numeric samples after shutdown.
+        if unified {history.removeAll()}
+        else {for i in history.indices {history[i].outcome=""}}
         agentAnswers=[];agentEvents=[];voiceHistory=[];activePhrase=nil;amendments=[];command=""
     }
     func repeatVoice() {stop();toggleListening()}
@@ -361,7 +364,7 @@ struct QueuedPhrase:Identifiable {
         case .ready:
             utteranceStarted=nil;utteranceOwner=nil;speechInSettings=false;session?.endSpeech()
             listening=true;voiceHint=""
-            if !busy {status="持续听写中 · 每条任务说完停顿约 0.8 秒"}
+            if !busy {status="持续听写中 · 说完停顿约 0.4–0.8 秒"}
         case .began(let time):
             utteranceStarted=listening ? time:nil
             speechInSettings=unified && settings
@@ -370,7 +373,8 @@ struct QueuedPhrase:Identifiable {
                 session?.beginSpeech()
             }
         case .level(let l):
-            if listening {level=l}
+            // The assistant HUD only animates when crossing this threshold.
+            if listening && (!unified || (level>0.04) != (l>0.04)) {level=l}
         case .notice(let note):
             utteranceStarted=nil;utteranceOwner=nil;speechInSettings=false;session?.endSpeech()
             dropPreviewRead()
@@ -380,7 +384,7 @@ struct QueuedPhrase:Identifiable {
             // Only .began can hold dispatch. Late preview fragments do not
             // start a new utterance or rebind a cancelled one.
             if unified && (speechInSettings || (utteranceOwner != nil && utteranceOwner != token)) {return}
-            heard=text
+            if heard != text {heard=text}
             if !text.isEmpty,boardMode,fast,route == .local,!busy,previewRead==nil {
                 previewRead=Task {try Task.checkCancellation();return try await self.readBoard()}
             }
@@ -688,7 +692,11 @@ struct QueuedPhrase:Identifiable {
                 else {timing=try await self.run(.mic,transcribedTail:phrase.tail,boardPreview:early)}
                 try Task.checkCancellation()
                 guard self.token==id else {return}
-                self.history.insert(timing,at:0)
+                // Conversation history owns the reply. Timing samples must
+                // not keep a second copy after the conversation rolls over.
+                var sample=timing
+                if self.unified {sample.outcome=""}
+                self.history.insert(sample,at:0)
                 self.status=timing.outcome;self.error = !timing.ok
                 self.remember(phrase,timing.outcome,answers:self.agentMode ? self.agentAnswers : [])
             } catch {

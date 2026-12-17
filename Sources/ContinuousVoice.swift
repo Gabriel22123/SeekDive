@@ -37,9 +37,23 @@ struct VoiceBoundary {
     private var quiet=0.0
     private var duration=0.0
     private var ignoring=false
+    private var preview=""
+    private var unchangedMS=0.0
+    private var canShorten=false
     static let soundThreshold=0.009
+    // Keep recovery and long-utterance suppression independent of fast endpoints.
     static let pauseMS=800.0
     static let limitMS=30_000.0
+
+    // Only a hint for the silence timer. Never dispatch a recognizer preview.
+    mutating func updatePreview(_ text:String) {
+        guard duration>0,!ignoring,text != preview else {return}
+        preview=text
+        unchangedMS=0
+        let words=text.trimmingCharacters(in:.whitespacesAndNewlines)
+        canShorten=words.filter({$0.isLetter || $0.isNumber}).count>=3 &&
+            !["，",",","、","：",":","…","然后","还有","以及","或者","但是","如果","帮我","改成"].contains(where:words.hasSuffix)
+    }
 
     mutating func feed(rms:Double, ms:Double) -> Action {
         let sound = rms>Self.soundThreshold
@@ -55,7 +69,9 @@ struct VoiceBoundary {
             return .begin
         }
         duration+=ms
-        if quiet>=Self.pauseMS {
+        unchangedMS+=ms
+        let shortPause = duration-quiet>3_000 ? 600.0:440.0
+        if quiet>=Self.pauseMS || (canShorten && unchangedMS>=120 && quiet>=shortPause) {
             self=VoiceBoundary()
             return .finish
         }
@@ -326,7 +342,9 @@ struct VoiceContinuity {
                 let first=lead.first ?? frame
                 emit(.began(first.time-first.ms))
                 let turn=SentenceDecoder(format:format) { [weak self] id,words in
-                    if self?.decoder?.id==id {emit(.partial(words))}
+                    guard self?.decoder?.id==id else {return}
+                    boundary.updatePreview(words)
+                    emit(.partial(words))
                 }
                 decoder=turn
                 for item in lead {turn.append(item.buffer)}

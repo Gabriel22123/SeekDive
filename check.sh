@@ -29,7 +29,7 @@ echo "OK SeekDive app and credential service typechecked"
 swiftc "${flags[@]}" Sources/Core.swift Tests/ModelPrivacyTest.swift -o "$work/privacy"
 "$work/privacy"
 
-swiftc "${flags[@]}" Sources/{Core,Takeover,BookmarkStore,AgentProtocol,AssistantAgent,TaskMemory}.swift \
+swiftc "${flags[@]}" Sources/{Core,Voice,ContinuousVoice,Takeover,BookmarkStore,AgentProtocol,AssistantAgent,TaskMemory}.swift \
     Tests/OfflineChecks.swift -o "$work/offline-checks"
 "$work/offline-checks"
 
